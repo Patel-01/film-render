@@ -56,10 +56,10 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: pw-${{ hashFiles('package-lock.json') }}
-      - name: Install headless Chromium + ffmpeg
-        run: |
-          node node_modules/playwright-core/cli.js install --with-deps chromium-headless-shell
-          sudo apt-get install -y -qq ffmpeg > /dev/null
+      - name: Install headless Chromium
+        timeout-minutes: 5
+        # no --with-deps and no apt: the runner image already has Chrome's libraries, and apt mirrors sometimes stall for 20+ min
+        run: node node_modules/playwright-core/cli.js install chromium-headless-shell
       - name: Render shard
         env:
           FILM: ${{ inputs.film }}
@@ -68,6 +68,7 @@ jobs:
           SIZE: ${{ inputs.size }}
           Q: ${{ inputs.q }}
           I: ${{ matrix.shard }}
+        timeout-minutes: 60
         run: node tools/shard.mjs "$FILM" --shard "$I" --of "$N" --fps "$FPS" --size "$SIZE" --q "$Q" --dir frames
       - uses: actions/upload-artifact@v4
         with:
@@ -90,7 +91,7 @@ jobs:
           TAG: ${{ inputs.tag }}
           FPS: ${{ inputs.fps }}
         run: |
-          sudo apt-get install -y -qq ffmpeg > /dev/null
+          which ffmpeg || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null; }
           total=$(cat frames/total_0.txt); got=$(ls frames/f_*.jpg | wc -l)
           echo "frames: $got of $total"; [ "$got" -eq "$total" ] || { echo "missing frames"; exit 1; }
           ffmpeg -y -loglevel error -framerate "$FPS" -i frames/f_%05d.jpg -c:v libx264 -preset medium -crf 14 -pix_fmt yuv420p -movflags +faststart "$TAG.mp4"
