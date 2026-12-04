@@ -1,0 +1,99 @@
+name: render
+
+on:
+  workflow_dispatch:
+    inputs:
+      film:
+        description: "Film folder inside the repo (holds index.html), e.g. films/skits/22-chappal"
+        required: true
+      shards:
+        description: "How many machines render in parallel (1-40)"
+        default: "12"
+      fps:
+        default: "24"
+      size:
+        default: "1080x1920"
+      q:
+        description: "Optional query string for the page, e.g. kf=1"
+        default: ""
+      tag:
+        description: "Name of the output (artifact + file)"
+        default: "render"
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      list: ${{ steps.m.outputs.list }}
+    steps:
+      - id: m
+        env:
+          N: ${{ inputs.shards }}
+        run: |
+          case "$N" in ''|*[!0-9]*) echo "shards must be a number"; exit 1;; esac
+          [ "$N" -ge 1 ] && [ "$N" -le 40 ] || { echo "shards must be 1-40"; exit 1; }
+          echo "list=[$(seq -s, 0 $((N-1)))]" >> "$GITHUB_OUTPUT"
+
+  render:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: true
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.list) }}
+    env:
+      LEMO_ANGLE: swiftshader   # runners have no GPU: software WebGL, never a lost context
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: pw-${{ hashFiles('package-lock.json') }}
+      - name: Install headless Chromium + ffmpeg
+        run: |
+          node node_modules/playwright-core/cli.js install --with-deps chromium-headless-shell
+          sudo apt-get install -y -qq ffmpeg > /dev/null
+      - name: Render shard
+        env:
+          FILM: ${{ inputs.film }}
+          N: ${{ inputs.shards }}
+          FPS: ${{ inputs.fps }}
+          SIZE: ${{ inputs.size }}
+          Q: ${{ inputs.q }}
+          I: ${{ matrix.shard }}
+        run: node tools/shard.mjs "$FILM" --shard "$I" --of "$N" --fps "$FPS" --size "$SIZE" --q "$Q" --out "segs/seg_$(printf %03d "$I").mp4"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: seg-${{ matrix.shard }}
+          path: segs/
+          if-no-files-found: ignore
+          retention-days: 1
+
+  join:
+    needs: render
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: seg-*
+          path: segs
+          merge-multiple: true
+      - name: Join segments
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          sudo apt-get install -y -qq ffmpeg > /dev/null
+          cd segs && ls seg_*.mp4 | sort | sed "s/.*/file '&'/" > list.txt && cat list.txt
+          ffmpeg -y -loglevel error -f concat -safe 0 -i list.txt -c copy "../$TAG.mp4"
+          cd .. && ffprobe -v error -show_entries format=duration -of csv=p=0 "$TAG.mp4"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.tag }}
+          path: ${{ inputs.tag }}.mp4
+          retention-days: 7
