@@ -21,10 +21,17 @@ fs.mkdirSync(path.dirname(out), { recursive: true });
 const ff = spawn('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', String(FPS), '-c:v', 'mjpeg', '-i', '-',
   '-c:v', 'libx264', '-preset', 'medium', '-crf', '14', '-pix_fmt', 'yuv420p', out], { stdio: ['pipe', 'inherit', 'inherit'] });
 const closed = new Promise(r => ff.on('close', r));
+// Fast path: our films draw into one full-size <canvas>; reading it with toDataURL skips the compositor (page.screenshot is
+// very slow, and can time out, on runners without a GPU). Pages without a single canvas fall back to screenshots.
+const CANVAS = await page.evaluate(() => { const c = document.querySelectorAll('canvas'); return c.length === 1 && c[0].width % 2 === 0 && c[0].height % 2 === 0; });
+console.log(CANVAS ? 'capture: canvas.toDataURL' : 'capture: page.screenshot');
+page.setDefaultTimeout(180000);
+const grab = CANVAS
+  ? async t => Buffer.from(await page.evaluate(t => { window.render(t); return document.querySelector('canvas').toDataURL('image/jpeg', 0.95).split(',')[1]; }, t), 'base64')
+  : async t => { await page.evaluate(t => window.render(t), t); return page.screenshot({ type: 'jpeg', quality: 95 }); };
 const t0 = Date.now();
 for (let f = a; f < b; f++) {
-  await page.evaluate(t => window.render(t), f / FPS);
-  const buf = await page.screenshot({ type: 'jpeg', quality: 95 });
+  const buf = await grab(f / FPS);
   if (!ff.stdin.write(buf)) await new Promise(r => ff.stdin.once('drain', r));
   if ((f - a) % 48 === 0) console.log(`${f - a}/${b - a}  ${((Date.now() - t0) / 1000).toFixed(0)}s`);
   if ((f - a) % 60 === 59 && await glLost(page)) { console.error(`WebGL context lost: ${GL_LOST_HELP}`); process.exit(1); }
