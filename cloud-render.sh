@@ -1,6 +1,6 @@
 #!/bin/sh
 # Render a film on GitHub Actions and download the MP4.
-#   sh D:/film-render/cloud-render.sh D:/films/skits/22-chappal [--shards 12] [--fps 24] [--size 1080x1920] [--q kf=1]
+#   sh D:/film-render/cloud-render.sh D:/films/skits/22-chappal [--shards 20] [--fps 24] [--size 1080x1920] [--q kf=1]
 #                                     [--tag name] [--audio path/to/mix.wav] [--grain 2]
 # The MP4 lands in <film>/out/cloud/<tag>.mp4; with --audio it is also muxed (core/render/mux.sh) into <tag>-final.mp4.
 # NOTE: the repo is PUBLIC. Whatever you render here is visible to anyone.
@@ -8,7 +8,7 @@ set -e
 REPO_DIR=$(cd "$(dirname "$0")" && pwd)
 FILM="$1"; shift || true
 [ -n "$FILM" ] || { sed -n 2,6p "$0"; exit 2; }
-SHARDS=12; FPS=24; SIZE=1080x1920; Q=""; TAG=""; AUDIO=""; GRAIN=2
+SHARDS=20; FPS=24; SIZE=1080x1920; Q=""; TAG=""; AUDIO=""; GRAIN=2
 while [ $# -gt 0 ]; do
   case "$1" in
     --shards) SHARDS="$2";; --fps) FPS="$2";; --size) SIZE="$2";; --q) Q="$2";;

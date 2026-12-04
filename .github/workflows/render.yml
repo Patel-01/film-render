@@ -7,8 +7,8 @@ on:
         description: "Film folder inside the repo (holds index.html), e.g. films/skits/22-chappal"
         required: true
       shards:
-        description: "How many machines render in parallel (1-40)"
-        default: "12"
+        description: "How many machines render in parallel (1-40; free plan runs 20 at once)"
+        default: "20"
       fps:
         default: "24"
       size:
@@ -44,6 +44,7 @@ jobs:
         shard: ${{ fromJSON(needs.plan.outputs.list) }}
     env:
       LEMO_ANGLE: swiftshader   # runners have no GPU: software WebGL, never a lost context
+      LEMO_CHROME_ARGS: --disable-accelerated-2d-canvas   # 2D canvas on Skia's CPU raster: ~10x faster than emulated GPU for blur filters
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -67,12 +68,12 @@ jobs:
           SIZE: ${{ inputs.size }}
           Q: ${{ inputs.q }}
           I: ${{ matrix.shard }}
-        run: node tools/shard.mjs "$FILM" --shard "$I" --of "$N" --fps "$FPS" --size "$SIZE" --q "$Q" --out "segs/seg_$(printf %03d "$I").mp4"
+        run: node tools/shard.mjs "$FILM" --shard "$I" --of "$N" --fps "$FPS" --size "$SIZE" --q "$Q" --dir frames
       - uses: actions/upload-artifact@v4
         with:
-          name: seg-${{ matrix.shard }}
-          path: segs/
-          if-no-files-found: ignore
+          name: frames-${{ matrix.shard }}
+          path: frames/
+          compression-level: 0
           retention-days: 1
 
   join:
@@ -81,17 +82,19 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: seg-*
-          path: segs
+          pattern: frames-*
+          path: frames
           merge-multiple: true
-      - name: Join segments
+      - name: Encode
         env:
           TAG: ${{ inputs.tag }}
+          FPS: ${{ inputs.fps }}
         run: |
           sudo apt-get install -y -qq ffmpeg > /dev/null
-          cd segs && ls seg_*.mp4 | sort | sed "s/.*/file '&'/" > list.txt && cat list.txt
-          ffmpeg -y -loglevel error -f concat -safe 0 -i list.txt -c copy "../$TAG.mp4"
-          cd .. && ffprobe -v error -show_entries format=duration -of csv=p=0 "$TAG.mp4"
+          total=$(cat frames/total_0.txt); got=$(ls frames/f_*.jpg | wc -l)
+          echo "frames: $got of $total"; [ "$got" -eq "$total" ] || { echo "missing frames"; exit 1; }
+          ffmpeg -y -loglevel error -framerate "$FPS" -i frames/f_%05d.jpg -c:v libx264 -preset medium -crf 14 -pix_fmt yuv420p -movflags +faststart "$TAG.mp4"
+          ffprobe -v error -show_entries format=duration -of csv=p=0 "$TAG.mp4"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ inputs.tag }}

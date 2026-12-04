@@ -4,7 +4,7 @@ Renders code-made films (pages with `window.render(t)` and `window.DUR`) on GitH
 the film is split into shards, each rendered on its own runner in headless Chromium, then joined losslessly with ffmpeg.
 
 ```sh
-sh cloud-render.sh D:/films/skits/22-chappal --shards 12 --audio D:/films/skits/22-chappal/out/mix.wav
+sh cloud-render.sh D:/films/skits/22-chappal --shards 20 --audio D:/films/skits/22-chappal/out/mix.wav
 ```
 
 Or from the Actions tab: **render → Run workflow**, with `film` = a folder under `films/`.
